@@ -1,0 +1,272 @@
+// Prisma schema for ResumeIQ
+// Supports PostgreSQL (Supabase / Neon) + Local development (SQLite/Postgres)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleType {
+  USER
+  ADMIN
+}
+
+enum PlanType {
+  FREE
+  PRO_MONTHLY
+  PRO_ANNUAL
+  JOB_PACK_7DAY
+}
+
+enum SubStatus {
+  ACTIVE
+  CANCELED
+  PAST_DUE
+  EXPIRED
+}
+
+enum AnalysisType {
+  ATS_CHECK
+  JOB_MATCH
+  SIMULATION
+  TAILOR_DIFF
+}
+
+enum ProbabilityBand {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum AppStatus {
+  SAVED
+  APPLIED
+  INTERVIEWING
+  OFFER
+  REJECTED
+}
+
+enum SkillCategory {
+  HARD
+  SOFT
+  TOOL
+  CERTIFICATION
+  METHODOLOGY
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  role          RoleType  @default(USER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  resumes         Resume[]
+  analyses        Analysis[]
+  jobDescriptions JobDescription[]
+  subscriptions   Subscription[]
+  credit          Credit?
+  applications    ApplicationTracker[]
+
+  @@map("users")
+}
+
+model Resume {
+  id             String   @id @default(cuid())
+  userId         String
+  title          String   @default("Untitled Resume")
+  targetRole     String?
+  targetIndustry String?
+  targetCountry  String   @default("US")
+  language       String   @default("en")
+  isArchived     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions     ResumeVersion[]
+  analyses     Analysis[]
+  applications ApplicationTracker[]
+
+  @@index([userId])
+  @@map("resumes")
+}
+
+model ResumeVersion {
+  id            String   @id @default(cuid())
+  resumeId      String
+  versionNumber Int      @default(1)
+  rawText       String   @db.Text
+  parsedData    Json // Structured JSON: personalInfo, summary, experience, education, skills, etc.
+  templateId    String   @default("ats-classic")
+  fontFamily    String   @default("Inter")
+  fontSize      String   @default("medium")
+  lineSpacing   String   @default("normal")
+  colorScheme   String   @default("slate")
+  changeSummary String?
+  createdAt     DateTime @default(now())
+
+  resume   Resume     @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  analyses Analysis[]
+
+  @@index([resumeId])
+  @@map("resume_versions")
+}
+
+model Template {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  description     String
+  category        String // ATS_CLASSIC, ATS_MODERN, ATS_EXECUTIVE, DESIGNER_CREATIVE
+  isAtsSafe       Boolean  @default(true)
+  atsRiskWarning  String?
+  previewImageUrl String?
+  layoutConfig    Json
+  isPremium       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@map("templates")
+}
+
+model JobDescription {
+  id             String   @id @default(cuid())
+  userId         String?
+  title          String
+  company        String?
+  location       String?
+  rawText        String   @db.Text
+  parsedSkills   Json // Array of required and preferred skills
+  seniorityLevel String?
+  employmentType String?
+  sourceUrl      String?
+  createdAt      DateTime @default(now())
+
+  user     User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  analyses Analysis[]
+
+  @@map("job_descriptions")
+}
+
+model Analysis {
+  id               String          @id @default(cuid())
+  userId           String?
+  resumeId         String?
+  resumeVersionId  String?
+  jobDescriptionId String?
+  type             AnalysisType
+  scoreValue       Int // 0 - 100
+  probabilityBand  ProbabilityBand @default(MEDIUM)
+  rawParsedText    String?         @db.Text // "What the ATS sees" view
+  scoreReport      Json // Detailed categorized results: formatting, contact, sections, bullets, keywords
+  recruiterGlance  Json? // 6-second scan: top impact, skim notes, first impression
+  keywordGap       Json? // missing, found, partial, overused
+  status           String          @default("COMPLETED")
+  createdAt        DateTime        @default(now())
+
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  resume         Resume?         @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  resumeVersion  ResumeVersion?  @relation(fields: [resumeVersionId], references: [id], onDelete: Cascade)
+  jobDescription JobDescription? @relation(fields: [jobDescriptionId], references: [id], onDelete: SetNull)
+
+  @@index([resumeId])
+  @@index([jobDescriptionId])
+  @@map("analyses")
+}
+
+model Role {
+  id                 String   @id @default(cuid())
+  slug               String   @unique
+  title              String
+  industry           String
+  description        String   @db.Text
+  seniorityLevels    Json // ["Junior", "Mid", "Senior", "Staff/Lead"]
+  requiredSkills     Json // array of string names
+  commonKeywords     Json // array of high-frequency keywords
+  sampleBullets      Json // ATS-optimized bullet point examples
+  countrySpecificTips Json // country keys: US, UK, CA, IN, UAE, DE, AU
+  isFeatured         Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  @@index([slug])
+  @@index([industry])
+  @@map("roles")
+}
+
+model Skill {
+  id             String        @id @default(cuid())
+  name           String        @unique
+  normalizedName String
+  category       SkillCategory @default(HARD)
+  synonyms       Json // string array of synonyms
+  escoId         String?
+  createdAt      DateTime      @default(now())
+
+  @@index([normalizedName])
+  @@map("skills")
+}
+
+model Subscription {
+  id                     String    @id @default(cuid())
+  userId                 String
+  plan                   PlanType  @default(FREE)
+  status                 SubStatus @default(ACTIVE)
+  currentPeriodStart     DateTime  @default(now())
+  currentPeriodEnd       DateTime?
+  stripeCustomerId       String?
+  stripeSubscriptionId   String?
+  razorpaySubscriptionId String?
+  cancelAtPeriodEnd      Boolean   @default(false)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("subscriptions")
+}
+
+model Credit {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  balance            Int      @default(5) // Free trial credits
+  lifetimeGranted    Int      @default(5)
+  lifetimeUsed       Int      @default(0)
+  transactionHistory Json? // Audit log of credit usage/topups
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("credits")
+}
+
+model ApplicationTracker {
+  id           String    @id @default(cuid())
+  userId       String
+  resumeId     String?
+  jobTitle     String
+  company      String
+  location     String?
+  salary       String?
+  jobUrl       String?
+  status       AppStatus @default(SAVED)
+  appliedAt    DateTime?
+  notes        String?   @db.Text
+  followUpDate DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume Resume? @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@map("application_trackers")
+}
